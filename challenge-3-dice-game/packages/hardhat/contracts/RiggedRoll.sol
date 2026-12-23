@@ -12,6 +12,8 @@ contract RiggedRoll is Ownable {
 
     error NotEnoughETH(uint256 required, uint256 available);
     error NotWinningRoll(uint256 roll);
+    error InsufficientBalance(uint256 requested, uint256 available);
+    error WithdrawFailed(address to, uint256 amount);
 
     //////////////////////
     /// State Variables //
@@ -47,5 +49,14 @@ contract RiggedRoll is Ownable {
         if (roll > 5) revert NotWinningRoll(roll);
 
         diceGame.rollTheDice{ value: required }();
+    }
+
+    /// @notice Sends ETH won by this contract to `_addr`.
+    function withdraw(address _addr, uint256 _amount) external onlyOwner {
+        uint256 available = address(this).balance;
+        if (_amount > available) revert InsufficientBalance(_amount, available);
+
+        (bool success, ) = payable(_addr).call{ value: _amount }("");
+        if (!success) revert WithdrawFailed(_addr, _amount);
     }
 }
