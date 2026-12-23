@@ -213,7 +213,21 @@ contract OptimisticOracle {
      *      Can only be called after dispute window has passed without disputes.
      * @param assertionId The unique identifier of the assertion to claim rewards for
      */
-    function claimUndisputedReward(uint256 assertionId) external {}
+    function claimUndisputedReward(uint256 assertionId) external {
+        EventAssertion storage assertion = assertions[assertionId];
+        if (assertion.proposer == address(0)) revert NotProposedAssertion();
+        if (assertion.disputer != address(0)) revert ProposalDisputed();
+        if (block.timestamp <= assertion.endTime) revert InvalidTime();
+        if (assertion.claimed) revert AlreadyClaimed();
+
+        assertion.claimed = true;
+        assertion.resolvedOutcome = assertion.proposedOutcome;
+        assertion.winner = assertion.proposer;
+
+        uint256 amount = assertion.reward + assertion.bond;
+        _sendEth(assertion.proposer, amount);
+        emit RewardClaimed(assertionId, assertion.proposer, amount);
+    }
 
     /**
      * @notice Claims reward for disputed assertions after decider settlement
@@ -221,7 +235,21 @@ contract OptimisticOracle {
      *      Can only be called after decider has settled the dispute.
      * @param assertionId The unique identifier of the disputed assertion to claim rewards for
      */
-    function claimDisputedReward(uint256 assertionId) external {}
+    function claimDisputedReward(uint256 assertionId) external {
+        EventAssertion storage assertion = assertions[assertionId];
+        if (assertion.proposer == address(0)) revert NotProposedAssertion();
+        if (assertion.disputer == address(0)) revert NotDisputedAssertion();
+        if (assertion.winner == address(0)) revert AwaitingDecider();
+        if (assertion.claimed) revert AlreadyClaimed();
+
+        assertion.claimed = true;
+
+        // The loser's bond pays the decider; the winner gets the reward and their own bond back.
+        _sendEth(decider, assertion.bond);
+        uint256 amount = assertion.reward + assertion.bond;
+        _sendEth(assertion.winner, amount);
+        emit RewardClaimed(assertionId, assertion.winner, amount);
+    }
 
     /**
      * @notice Claims refund for assertions that receive no proposals before deadline
@@ -229,7 +257,17 @@ contract OptimisticOracle {
      *      Can only be called after assertion deadline has passed without any proposals.
      * @param assertionId The unique identifier of the expired assertion to claim refund for
      */
-    function claimRefund(uint256 assertionId) external {}
+    function claimRefund(uint256 assertionId) external {
+        EventAssertion storage assertion = assertions[assertionId];
+        if (assertion.asserter == address(0)) revert AssertionNotFound();
+        if (assertion.proposer != address(0)) revert AssertionProposed();
+        if (block.timestamp <= assertion.endTime) revert InvalidTime();
+        if (assertion.claimed) revert AlreadyClaimed();
+
+        assertion.claimed = true;
+        _sendEth(assertion.asserter, assertion.reward);
+        emit RefundClaimed(assertionId, assertion.asserter, assertion.reward);
+    }
 
     /**
      * @notice Resolves disputed assertions by determining the correct outcome (only decider)
@@ -237,7 +275,16 @@ contract OptimisticOracle {
      * @param assertionId The unique identifier of the disputed assertion to settle
      * @param resolvedOutcome The decider's determination of the true outcome
      */
-    function settleAssertion(uint256 assertionId, bool resolvedOutcome) external onlyDecider {}
+    function settleAssertion(uint256 assertionId, bool resolvedOutcome) external onlyDecider {
+        EventAssertion storage assertion = assertions[assertionId];
+        if (assertion.proposer == address(0)) revert NotProposedAssertion();
+        if (assertion.disputer == address(0)) revert NotDisputedAssertion();
+        if (assertion.winner != address(0)) revert AlreadySettled();
+
+        assertion.resolvedOutcome = resolvedOutcome;
+        assertion.winner = resolvedOutcome == assertion.proposedOutcome ? assertion.proposer : assertion.disputer;
+        emit AssertionSettled(assertionId, resolvedOutcome, assertion.winner);
+    }
 
     /**
      * @notice Returns the current state of an assertion based on its lifecycle stage
@@ -255,4 +302,10 @@ contract OptimisticOracle {
      * @return The final boolean outcome of the assertion
      */
     function getResolution(uint256 assertionId) external view returns (bool) {}
+
+    /// @dev Sends ETH and reverts if the recipient rejects it.
+    function _sendEth(address to, uint256 amount) internal {
+        (bool success, ) = payable(to).call{ value: amount }("");
+        if (!success) revert TransferFailed();
+    }
 }
