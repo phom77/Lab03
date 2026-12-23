@@ -10,6 +10,11 @@ contract DEX {
 
     error DexAlreadyInitialized();
     error TokenTransferFailed();
+    error InvalidEthAmount();
+    error InvalidTokenAmount();
+    error InsufficientTokenBalance(uint256 available, uint256 required);
+    error InsufficientTokenAllowance(uint256 available, uint256 required);
+    error EthTransferFailed(address to, uint256 amount);
 
     //////////////////////
     /// State Variables //
@@ -23,7 +28,8 @@ contract DEX {
     /// Events /////
     ////////////////
 
-    // Events go here...
+    event EthToTokenSwap(address swapper, uint256 tokenOutput, uint256 ethInput);
+    event TokenToEthSwap(address swapper, uint256 tokensInput, uint256 ethOutput);
 
     ///////////////////
     /// Constructor ///
@@ -61,11 +67,28 @@ contract DEX {
     }
 
     function ethToToken() public payable returns (uint256 tokenOutput) {
-        // Your code here...
+        if (msg.value == 0) revert InvalidEthAmount();
+
+        // The price must use the reserve as it was before this swap's ETH arrived.
+        uint256 ethReserve = address(this).balance - msg.value;
+        uint256 tokenReserve = token.balanceOf(address(this));
+        tokenOutput = price(msg.value, ethReserve, tokenReserve);
+
+        if (!token.transfer(msg.sender, tokenOutput)) revert TokenTransferFailed();
+        emit EthToTokenSwap(msg.sender, tokenOutput, msg.value);
     }
 
     function tokenToEth(uint256 tokenInput) public returns (uint256 ethOutput) {
-        // Your code here...
+        if (tokenInput == 0) revert InvalidTokenAmount();
+        _checkTokenFunds(tokenInput);
+
+        uint256 tokenReserve = token.balanceOf(address(this));
+        ethOutput = price(tokenInput, tokenReserve, address(this).balance);
+
+        if (!token.transferFrom(msg.sender, address(this), tokenInput)) revert TokenTransferFailed();
+        (bool sent, ) = msg.sender.call{ value: ethOutput }("");
+        if (!sent) revert EthTransferFailed(msg.sender, ethOutput);
+        emit TokenToEthSwap(msg.sender, tokenInput, ethOutput);
     }
 
     function deposit() public payable returns (uint256 tokensDeposited) {
@@ -74,5 +97,13 @@ contract DEX {
 
     function withdraw(uint256 amount) public returns (uint256 ethAmount, uint256 tokenAmount) {
         // Your code here...
+    }
+
+    /// @dev Reverts unless the caller holds `required` tokens and has approved the DEX to take them.
+    function _checkTokenFunds(uint256 required) internal view {
+        uint256 balance = token.balanceOf(msg.sender);
+        if (balance < required) revert InsufficientTokenBalance(balance, required);
+        uint256 allowed = token.allowance(msg.sender, address(this));
+        if (allowed < required) revert InsufficientTokenAllowance(allowed, required);
     }
 }
