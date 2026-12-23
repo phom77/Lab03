@@ -2,28 +2,25 @@ import { artifacts, deployScript } from "../rocketh/deploy.js";
 
 export default deployScript(
   async env => {
+    const { deployer } = env.namedAccounts;
     const diceGame = env.get("DiceGame");
-    const diceGameAddress = diceGame.address;
 
-    // Uncomment to deploy RiggedRoll contract
-    // const riggedRoll = await env.deploy("RiggedRoll", {
-    //   account: env.namedAccounts.deployer,
-    //   artifact: artifacts.RiggedRoll,
-    //   args: [diceGameAddress],
-    // });
+    const riggedRoll = await env.deploy("RiggedRoll", {
+      account: deployer,
+      artifact: artifacts.RiggedRoll,
+      args: [diceGame.address],
+    });
 
-    // Please replace the text "Your Address" with your own address.
-    // try {
-    //   await env.execute(riggedRoll, {
-    //     functionName: "transferOwnership",
-    //     args: ["Your Address"],
-    //     account: env.namedAccounts.deployer,
-    //   });
-    // } catch (err) {
-    //   console.log(err);
-    // }
-    void diceGameAddress;
-    void artifacts;
+    // Hand ownership to the wallet used in the UI, so it can call withdraw(). Defaults to the deployer.
+    const frontendAddress = process.env.FRONTEND_ADDRESS as `0x${string}` | undefined;
+    const owner = await env.read(riggedRoll, { functionName: "owner", args: [] });
+    if (frontendAddress && owner.toLowerCase() === deployer.toLowerCase()) {
+      await env.execute(riggedRoll, {
+        functionName: "transferOwnership",
+        args: [frontendAddress],
+        account: deployer,
+      });
+    }
   },
   { tags: ["RiggedRoll"] },
 );
