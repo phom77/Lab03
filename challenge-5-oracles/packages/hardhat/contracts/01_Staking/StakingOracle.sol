@@ -205,7 +205,32 @@ contract StakingOracle {
         uint256 bucketNumber,
         uint256 reportIndex,
         uint256 nodeAddressesIndex
-    ) public {}
+    ) public {
+        if (!nodes[nodeToSlash].active) revert NodeNotRegistered();
+        if (bucketNumber >= getCurrentBucketNumber()) revert OnlyPastBucketsAllowed();
+
+        BlockBucket storage bucket = blockBuckets[bucketNumber];
+        if (bucket.medianPrice == 0) revert MedianNotRecorded();
+        if (bucket.slashedOffenses[nodeToSlash]) revert NodeAlreadySlashed();
+        if (reportIndex >= bucket.reporters.length) revert IndexOutOfBounds();
+        if (bucket.reporters[reportIndex] != nodeToSlash) revert NodeNotAtGivenIndex();
+        if (!_checkPriceDeviated(bucket.prices[reportIndex], bucket.medianPrice)) revert NotDeviated();
+
+        // All state changes happen before the token transfer.
+        bucket.slashedOffenses[nodeToSlash] = true;
+        OracleNode storage node = nodes[nodeToSlash];
+        uint256 penalty = node.stakedAmount < MISREPORT_PENALTY ? node.stakedAmount : MISREPORT_PENALTY;
+        node.stakedAmount -= penalty;
+        if (node.stakedAmount == 0) {
+            _removeNode(nodeToSlash, nodeAddressesIndex);
+            emit NodeExited(nodeToSlash, 0);
+        }
+
+        uint256 reward = (penalty * SLASHER_REWARD_PERCENTAGE) / 100;
+        bool success = oracleToken.transfer(msg.sender, reward);
+        if (!success) revert TransferFailed();
+        emit NodeSlashed(nodeToSlash, penalty);
+    }
 
     /**
      * @notice Allows a registered node to exit the system and withdraw their stake
@@ -214,7 +239,20 @@ contract StakingOracle {
      *      node has been slashed if it reported a bad price before allowing it to exit.
      * @param index The index of the node to remove in nodeAddresses
      */
-    function exitNode(uint256 index) public onlyNode {}
+    function exitNode(uint256 index) public onlyNode {
+        OracleNode storage node = nodes[msg.sender];
+        // The wait gives others time to slash a bad final report.
+        if (node.lastReportedBucket + WAITING_PERIOD > getCurrentBucketNumber()) revert WaitingPeriodNotOver();
+
+        // Read the stake before removal: getEffectiveStake() returns 0 for inactive nodes.
+        uint256 stake = getEffectiveStake(msg.sender);
+        _removeNode(msg.sender, index);
+        node.stakedAmount = 0;
+
+        bool success = oracleToken.transfer(msg.sender, stake);
+        if (!success) revert TransferFailed();
+        emit NodeExited(msg.sender, stake);
+    }
 
     ////////////////////////
     /// View Functions /////
@@ -300,7 +338,27 @@ contract StakingOracle {
      * @param bucketNumber The bucket number to get the outliers from
      * @return Array of node addresses considered outliers
      */
-    function getOutlierNodes(uint256 bucketNumber) public view returns (address[] memory) {}
+    function getOutlierNodes(uint256 bucketNumber) public view returns (address[] memory) {
+        BlockBucket storage bucket = blockBuckets[bucketNumber];
+        if (bucket.medianPrice == 0) revert MedianNotRecorded();
+
+        address[] memory candidates = new address[](bucket.reporters.length);
+        uint256 count = 0;
+        for (uint256 i = 0; i < bucket.reporters.length; i++) {
+            address reporter = bucket.reporters[i];
+            if (bucket.slashedOffenses[reporter]) continue;
+            if (_checkPriceDeviated(bucket.prices[i], bucket.medianPrice)) {
+                candidates[count] = reporter;
+                count++;
+            }
+        }
+
+        address[] memory outliers = new address[](count);
+        for (uint256 i = 0; i < count; i++) {
+            outliers[i] = candidates[i];
+        }
+        return outliers;
+    }
 
     //////////////////////////
     /// Internal Functions ///
@@ -311,7 +369,14 @@ contract StakingOracle {
      * @param nodeAddress The address of the node to remove
      * @param index The index of the node to remove
      */
-    function _removeNode(address nodeAddress, uint256 index) internal {}
+    function _removeNode(address nodeAddress, uint256 index) internal {
+        if (index >= nodeAddresses.length) revert IndexOutOfBounds();
+        if (nodeAddresses[index] != nodeAddress) revert NodeNotAtGivenIndex();
+
+        nodeAddresses[index] = nodeAddresses[nodeAddresses.length - 1];
+        nodeAddresses.pop();
+        nodes[nodeAddress].active = false;
+    }
 
     /**
      * @notice Checks if the price deviation is greater than the threshold
@@ -319,5 +384,8 @@ contract StakingOracle {
      * @param medianPrice The average price of the bucket
      * @return True if the price deviation is greater than the threshold, false otherwise
      */
-    function _checkPriceDeviated(uint256 reportedPrice, uint256 medianPrice) internal pure returns (bool) {}
+    function _checkPriceDeviated(uint256 reportedPrice, uint256 medianPrice) internal pure returns (bool) {
+        uint256 deviation = reportedPrice > medianPrice ? reportedPrice - medianPrice : medianPrice - reportedPrice;
+        return (deviation * 10_000) / medianPrice > MAX_DEVIATION_BPS;
+    }
 }
