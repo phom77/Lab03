@@ -22,14 +22,14 @@ export default deployScript(
      * Student TODO:
      * - Put the address you're using in the frontend here (leave "" to default to the deployer)
      */
-    const FRONTEND_ADDRESS = "";
+    const FRONTEND_ADDRESS = process.env.FRONTEND_ADDRESS ?? "";
 
     /**
      * Mode switch:
      * - If true: deploy Vendor and seed it with the token balance
      * - If false: send tokens to your frontend address (or deployer if unset)
      */
-    const SEND_TOKENS_TO_VENDOR = false; // Don't switch until Checkpoint 2!
+    const SEND_TOKENS_TO_VENDOR = true;
 
     const recipientAddress =
       FRONTEND_ADDRESS && FRONTEND_ADDRESS.trim().length > 0 ? (FRONTEND_ADDRESS as `0x${string}`) : deployer;
@@ -54,18 +54,25 @@ export default deployScript(
       });
 
       // Transfer tokens to Vendor (seed inventory)
-      await env.execute(yourToken, {
-        functionName: "transfer",
-        args: [vendor.address, parseEther("1000")],
-        account: deployer,
-      });
+      // Skipped when the script runs again and the deployer has no supply left.
+      const deployerBalance = await env.read(yourToken, { functionName: "balanceOf", args: [deployer] });
+      if (deployerBalance >= parseEther("1000")) {
+        await env.execute(yourToken, {
+          functionName: "transfer",
+          args: [vendor.address, parseEther("1000")],
+          account: deployer,
+        });
+      }
 
       // Make the UI wallet the owner (for withdraw(), etc). Defaults to deployer if unset.
-      await env.execute(vendor, {
-        functionName: "transferOwnership",
-        args: [recipientAddress],
-        account: deployer,
-      });
+      const owner = await env.read(vendor, { functionName: "owner", args: [] });
+      if (owner.toLowerCase() === deployer.toLowerCase() && recipientAddress !== deployer) {
+        await env.execute(vendor, {
+          functionName: "transferOwnership",
+          args: [recipientAddress],
+          account: deployer,
+        });
+      }
     }
   },
   // Tags are useful if you have multiple deploy files and only want to run one of them.
