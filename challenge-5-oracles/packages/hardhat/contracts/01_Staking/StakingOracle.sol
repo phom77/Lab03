@@ -181,7 +181,17 @@ contract StakingOracle {
      * @dev Anyone who uses the oracle's price feed can call this function to record the median price for a bucket.
      * @param bucketNumber The bucket number to finalize
      */
-    function recordBucketMedian(uint256 bucketNumber) public {}
+    function recordBucketMedian(uint256 bucketNumber) public {
+        BlockBucket storage bucket = blockBuckets[bucketNumber];
+        if (bucket.medianPrice != 0) revert BucketMedianAlreadyRecorded();
+        if (bucketNumber >= getCurrentBucketNumber()) revert OnlyPastBucketsAllowed();
+
+        // Sort a memory copy: reordering storage would break the report indices used for slashing.
+        uint256[] memory prices = bucket.prices;
+        prices.sort();
+        bucket.medianPrice = prices.getMedian();
+        emit BucketMedianRecorded(bucketNumber, bucket.medianPrice);
+    }
 
     /**
      * @notice Slashes a node for giving a price that is deviated too far from the average
@@ -232,14 +242,20 @@ contract StakingOracle {
      * @dev Requires that the median for the bucket be recorded via recordBucketMedian
      * @return The median price for the last finalized bucket
      */
-    function getLatestPrice() public view returns (uint256) {}
+    function getLatestPrice() public view returns (uint256) {
+        return getPastPrice(getCurrentBucketNumber() - 1);
+    }
 
     /**
      * @notice Returns the stored median price from a specified bucket
      * @param bucketNumber The bucket number to read the median price from
      * @return The median price stored for the bucket
      */
-    function getPastPrice(uint256 bucketNumber) public view returns (uint256) {}
+    function getPastPrice(uint256 bucketNumber) public view returns (uint256) {
+        uint256 medianPrice = blockBuckets[bucketNumber].medianPrice;
+        if (medianPrice == 0) revert MedianNotRecorded();
+        return medianPrice;
+    }
 
     /**
      * @notice Returns the price and slashed status of a node at a given bucket
@@ -251,7 +267,14 @@ contract StakingOracle {
     function getSlashedStatus(
         address nodeAddress,
         uint256 bucketNumber
-    ) public view returns (uint256 price, bool slashed) {}
+    ) public view returns (uint256 price, bool slashed) {
+        BlockBucket storage bucket = blockBuckets[bucketNumber];
+        for (uint256 i = 0; i < bucket.reporters.length; i++) {
+            if (bucket.reporters[i] == nodeAddress) {
+                return (bucket.prices[i], bucket.slashedOffenses[nodeAddress]);
+            }
+        }
+    }
 
     /**
      * @notice Returns the effective stake accounting for inactivity penalties via missed buckets
