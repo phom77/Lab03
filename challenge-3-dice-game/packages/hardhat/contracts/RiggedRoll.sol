@@ -30,5 +30,6 @@ contract RiggedRoll is Ownable {
     /// Functions /////
     ///////////////////
 
-    // Functions go here...
+    // Accept plain ETH transfers: used to fund the contract and to receive the prize.
+    receive() external payable {}
 }
