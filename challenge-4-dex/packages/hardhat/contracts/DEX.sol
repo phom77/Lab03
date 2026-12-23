@@ -15,6 +15,7 @@ contract DEX {
     error InsufficientTokenBalance(uint256 available, uint256 required);
     error InsufficientTokenAllowance(uint256 available, uint256 required);
     error EthTransferFailed(address to, uint256 amount);
+    error InsufficientLiquidity(uint256 available, uint256 required);
 
     //////////////////////
     /// State Variables //
@@ -30,6 +31,13 @@ contract DEX {
 
     event EthToTokenSwap(address swapper, uint256 tokenOutput, uint256 ethInput);
     event TokenToEthSwap(address swapper, uint256 tokensInput, uint256 ethOutput);
+    event LiquidityProvided(address liquidityProvider, uint256 liquidityMinted, uint256 ethInput, uint256 tokensInput);
+    event LiquidityRemoved(
+        address liquidityRemover,
+        uint256 liquidityWithdrawn,
+        uint256 tokensOutput,
+        uint256 ethOutput
+    );
 
     ///////////////////
     /// Constructor ///
@@ -92,11 +100,39 @@ contract DEX {
     }
 
     function deposit() public payable returns (uint256 tokensDeposited) {
-        // Your code here...
+        if (msg.value == 0) revert InvalidEthAmount();
+
+        uint256 ethReserve = address(this).balance - msg.value;
+        uint256 tokenReserve = token.balanceOf(address(this));
+
+        // Integer division rounds down, so add 1 wei to never under-collateralise the pool.
+        tokensDeposited = (msg.value * tokenReserve) / ethReserve + 1;
+        _checkTokenFunds(tokensDeposited);
+
+        uint256 liquidityMinted = (msg.value * totalLiquidity) / ethReserve;
+        liquidity[msg.sender] += liquidityMinted;
+        totalLiquidity += liquidityMinted;
+
+        if (!token.transferFrom(msg.sender, address(this), tokensDeposited)) revert TokenTransferFailed();
+        emit LiquidityProvided(msg.sender, liquidityMinted, msg.value, tokensDeposited);
     }
 
     function withdraw(uint256 amount) public returns (uint256 ethAmount, uint256 tokenAmount) {
-        // Your code here...
+        uint256 available = liquidity[msg.sender];
+        if (available < amount) revert InsufficientLiquidity(available, amount);
+
+        // The share of each reserve equals the share of the total liquidity.
+        ethAmount = (amount * address(this).balance) / totalLiquidity;
+        tokenAmount = (amount * token.balanceOf(address(this))) / totalLiquidity;
+
+        // Update the accounting before any external call.
+        liquidity[msg.sender] = available - amount;
+        totalLiquidity -= amount;
+
+        (bool sent, ) = msg.sender.call{ value: ethAmount }("");
+        if (!sent) revert EthTransferFailed(msg.sender, ethAmount);
+        if (!token.transfer(msg.sender, tokenAmount)) revert TokenTransferFailed();
+        emit LiquidityRemoved(msg.sender, amount, tokenAmount, ethAmount);
     }
 
     /// @dev Reverts unless the caller holds `required` tokens and has approved the DEX to take them.
