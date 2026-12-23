@@ -105,25 +105,76 @@ contract StakingOracle {
      * @dev Creates a new OracleNode struct and adds the sender to the nodeAddresses array.
      *      Requires minimum stake amount and prevents duplicate registrations.
      */
-    function registerNode(uint256 amount) public {}
+    function registerNode(uint256 amount) public {
+        if (amount < MINIMUM_STAKE) revert InsufficientStake();
+        if (nodes[msg.sender].active) revert NodeAlreadyRegistered();
+
+        bool success = oracleToken.transferFrom(msg.sender, address(this), amount);
+        if (!success) revert TransferFailed();
+
+        nodes[msg.sender] = OracleNode({
+            stakedAmount: amount,
+            lastReportedBucket: 0,
+            reportCount: 0,
+            claimedReportCount: 0,
+            firstBucket: getCurrentBucketNumber(),
+            active: true
+        });
+        nodeAddresses.push(msg.sender);
+        emit NodeRegistered(msg.sender, amount);
+    }
 
     /**
      * @notice Updates the price reported by an oracle node (only registered nodes)
      * @dev Updates the node's lastReportedBucket and price in that bucket. Requires sufficient stake.
      * @param price The new price value to report
      */
-    function reportPrice(uint256 price) public onlyNode {}
+    function reportPrice(uint256 price) public onlyNode {
+        if (price == 0) revert InvalidPrice();
+        if (getEffectiveStake(msg.sender) < MINIMUM_STAKE) revert InsufficientStake();
+
+        OracleNode storage node = nodes[msg.sender];
+        uint256 currentBucket = getCurrentBucketNumber();
+        if (node.lastReportedBucket == currentBucket) revert AlreadyReportedInCurrentBucket();
+
+        // reporters[i] and prices[i] must stay aligned: slashNode() looks reports up by index.
+        BlockBucket storage bucket = blockBuckets[currentBucket];
+        bucket.reporters.push(msg.sender);
+        bucket.prices.push(price);
+
+        node.lastReportedBucket = currentBucket;
+        node.reportCount++;
+        emit PriceReported(msg.sender, price, currentBucket);
+    }
 
     /**
      * @notice Allows active and inactive nodes to claim accumulated ORA token rewards
      * @dev Calculates rewards based on time elapsed since last claim.
      */
-    function claimReward() public {}
+    function claimReward() public {
+        OracleNode storage node = nodes[msg.sender];
+        uint256 unclaimed = node.reportCount - node.claimedReportCount;
+        if (unclaimed == 0) revert NoRewardsAvailable();
+
+        // Mark as claimed before minting.
+        node.claimedReportCount = node.reportCount;
+        uint256 reward = unclaimed * REWARD_PER_REPORT;
+        oracleToken.mint(msg.sender, reward);
+        emit NodeRewarded(msg.sender, reward);
+    }
 
     /**
      * @notice Allows a registered node to increase its ORA token stake
      */
-    function addStake(uint256 amount) public onlyNode {}
+    function addStake(uint256 amount) public onlyNode {
+        if (amount == 0) revert InsufficientStake();
+
+        bool success = oracleToken.transferFrom(msg.sender, address(this), amount);
+        if (!success) revert TransferFailed();
+
+        nodes[msg.sender].stakedAmount += amount;
+        emit StakeAdded(msg.sender, amount);
+    }
 
     /**
      * @notice Records the median price for a bucket once sufficient reports are available
@@ -172,7 +223,9 @@ contract StakingOracle {
      * @notice Returns the list of registered oracle node addresses
      * @return Array of registered oracle node addresses
      */
-    function getNodeAddresses() public view returns (address[] memory) {}
+    function getNodeAddresses() public view returns (address[] memory) {
+        return nodeAddresses;
+    }
 
     /**
      * @notice Returns the stored median price from the most recently completed bucket
@@ -204,7 +257,20 @@ contract StakingOracle {
      * @notice Returns the effective stake accounting for inactivity penalties via missed buckets
      * @dev Effective stake = stakedAmount - (missedBuckets * INACTIVITY_PENALTY), floored at 0
      */
-    function getEffectiveStake(address nodeAddress) public view returns (uint256) {}
+    function getEffectiveStake(address nodeAddress) public view returns (uint256) {
+        OracleNode memory node = nodes[nodeAddress];
+        if (!node.active) return 0;
+
+        // Only fully completed buckets count, so the current one is excluded on both sides.
+        uint256 currentBucket = getCurrentBucketNumber();
+        uint256 expectedReports = currentBucket - node.firstBucket;
+        uint256 completedReports = node.reportCount;
+        if (node.lastReportedBucket == currentBucket) completedReports--;
+        if (completedReports >= expectedReports) return node.stakedAmount;
+
+        uint256 penalty = (expectedReports - completedReports) * INACTIVITY_PENALTY;
+        return penalty > node.stakedAmount ? 0 : node.stakedAmount - penalty;
+    }
 
     /**
      * @notice Returns the addresses of nodes in a bucket whose reported price deviates beyond the threshold
