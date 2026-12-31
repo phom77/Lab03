@@ -20,8 +20,13 @@ Mint and transfer unique tokens (ERC-721 NFTs).
 
 3 of 3 passing (`yarn test`).
 
-## Check your understanding
+## Deployment
 
-1. What does `_safeMint` do that `_mint` does not?
-2. Why store an IPFS path on-chain instead of the image?
-3. What is the difference between `approve` and `setApprovalForAll`?
+- App: https://lab03-challenge-0.vercel.app
+- `YourCollectible` (submitted): [0x285a9081ac4c5257670dd68a5d5f89ab162973a3](https://sepolia.etherscan.io/address/0x285a9081ac4c5257670dd68a5d5f89ab162973a3)
+
+## Questions and answers
+
+1. **What does `_safeMint` do that `_mint` does not?** If the recipient is a contract, it calls `onERC721Received` and reverts unless the contract accepts the token. This prevents NFTs from being locked in contracts that cannot move them.
+2. **Why store an IPFS path on-chain instead of the image?** Storage is paid per 32-byte slot, so an image would be extremely expensive. An IPFS path is short, and because it is derived from the content, the file cannot be swapped without changing the path.
+3. **What is the difference between `approve` and `setApprovalForAll`?** `approve` lets one address move one token. `setApprovalForAll` lets an operator move every token the owner has in this contract, including future ones.

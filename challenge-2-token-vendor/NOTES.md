@@ -27,8 +27,14 @@ An ERC-20 token, and a contract that sells it for ETH and buys it back.
 
 13 of 13 passing (`yarn test`).
 
-## Check your understanding
+## Deployment
 
-1. Why can't `sellTokens()` simply take the seller's tokens?
-2. What is the risk of approving an unlimited amount?
-3. What happens in `sellTokens()` if the Vendor has too little ETH?
+- App: https://lab03-challenge-2-five.vercel.app
+- `Vendor` (submitted): [0x3f1d59a83c7c471e6d8ef29eb712dd8087e41710](https://sepolia.etherscan.io/address/0x3f1d59a83c7c471e6d8ef29eb712dd8087e41710)
+- `YourToken`: [0x16273c99bf2dd518353a66dda9cefc838453068f](https://sepolia.etherscan.io/address/0x16273c99bf2dd518353a66dda9cefc838453068f)
+
+## Questions and answers
+
+1. **Why can't `sellTokens()` simply take the seller's tokens?** Balances are stored in `YourToken`, which lets another address move them only within an allowance set by the owner. Otherwise any contract could empty any wallet.
+2. **What is the risk of approving an unlimited amount?** The approved contract can take all of the owner's tokens at any later time, so a bug or a malicious contract could drain the wallet. Approving the exact amount limits the loss.
+3. **What happens in `sellTokens()` if the Vendor has too little ETH?** It reverts with `InsufficientVendorEthBalance` before moving any tokens, so the seller keeps them and pays only gas.

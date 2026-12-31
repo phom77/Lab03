@@ -31,7 +31,7 @@ export default deployScript(
 
     // Use much less ETH on live networks, where it has to come from a faucet.
     const isLocal = name === "default" || name === "localhost";
-    const seedAmount = parseEther(isLocal ? "5" : "0.02");
+    const seedAmount = parseEther(isLocal ? "5" : "0.01");
 
     // Only seed a fresh pool: init() reverts when the DEX already has liquidity.
     const totalLiquidity = await read(dex, { functionName: "totalLiquidity", args: [] });

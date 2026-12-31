@@ -25,8 +25,14 @@ People pool ETH. If the goal is met by the deadline, the money goes to the recip
 
 13 of 13 passing (`yarn test`).
 
-## Check your understanding
+## Deployment
 
-1. What could an attacker do if `withdraw()` sent the ETH before clearing the balance?
-2. Why is `call` used instead of `transfer` to send ETH?
-3. How would you stop contributions after the deadline?
+- App: https://lab03-challenge-1.vercel.app
+- `CrowdFund` (submitted): [0x1f2b4a7108f64a8f4a49aea9d210dd1c6b062fb2](https://sepolia.etherscan.io/address/0x1f2b4a7108f64a8f4a49aea9d210dd1c6b062fb2)
+- `FundingRecipient`: [0x9860e13d2699121cf814e9c7d8bb2c67a6f92435](https://sepolia.etherscan.io/address/0x9860e13d2699121cf814e9c7d8bb2c67a6f92435)
+
+## Questions and answers
+
+1. **What could an attacker do if `withdraw()` sent the ETH before clearing the balance?** A contract could call `withdraw()` again from its `receive()` function. Its recorded balance would still be unchanged, so it would be paid repeatedly until everyone's ETH was gone.
+2. **Why is `call` used instead of `transfer` to send ETH?** `transfer` forwards only 2300 gas, which is too little for many smart contract wallets. `call` forwards the available gas; the result must be checked, and the state must be updated first to prevent re-entrancy.
+3. **How would you stop contributions after the deadline?** Add a check such as `if (block.timestamp > deadline) revert TooLate();` at the start of `contribute()`. `receive()` is covered as well, because it calls `contribute()`.
