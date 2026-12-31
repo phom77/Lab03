@@ -29,8 +29,14 @@ Attack a dice game whose "random" numbers can be predicted.
 
 8 of 8 passing (`yarn test`).
 
-## Check your understanding
+## Deployment
 
-1. Why must the prediction and the roll happen in the same transaction?
-2. Why does the contract, not your wallet, receive the prize?
-3. Would hashing `block.timestamp` as well make the game safe?
+- App: https://lab03-challenge-3-five.vercel.app
+- `RiggedRoll` (submitted): [0xa56c1630024df5c056bbcbdc1383c9cfa031b4bd](https://sepolia.etherscan.io/address/0xa56c1630024df5c056bbcbdc1383c9cfa031b4bd)
+- `DiceGame`: [0x198a9ff5743e14f30d1587abab329fa6f22b4937](https://sepolia.etherscan.io/address/0x198a9ff5743e14f30d1587abab329fa6f22b4937)
+
+## Questions and answers
+
+1. **Why must the prediction and the roll happen in the same transaction?** The roll depends on the previous block hash and on `nonce`. Both can change between two transactions, which would make the prediction wrong.
+2. **Why does the contract, not your wallet, receive the prize?** `DiceGame` pays `msg.sender`, and its direct caller is `RiggedRoll`. The owner then collects the ETH with `withdraw()`.
+3. **Would hashing `block.timestamp` as well make the game safe?** No. The attacking contract runs in the same block and reads the same timestamp, so it can still compute the result.
